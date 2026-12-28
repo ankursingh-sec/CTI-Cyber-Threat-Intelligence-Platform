@@ -1,0 +1,80 @@
+# Phase 6.5 — Live Investigation History & Dashboard Integration
+
+This implementation plan outlines connecting the CTI Dashboard ("Recently Investigated Indicators" & real-time KPI metrics) to real PostgreSQL data via Prisma, removing frontend mock data fallbacks for investigations, ensuring live updates upon scanning new IOCs, and verifying quota-safe historical report viewing.
+
+## Overview & Architecture Decisions
+
+1. **Investigation Data Model Decision**:
+   - The existing `IOC` model (`id`, `value`, `type`, `normalizedValue`, `riskScore`, `riskLevel`, `sources`, `lastSeen`, `analysisCount`, `updatedAt`) cleanly tracks every analyzed indicator.
+   - When an IOC is analyzed (`POST /api/ioc/analyze`), the database record is created or updated with fresh `updatedAt` / `lastSeen` timestamps and incremented `analysisCount`.
+   - **Decision**: A new `InvestigationHistory` table is **not** necessary at this stage because ordering the `IOC` table by `updatedAt DESC` directly provides the accurate, deduplicated live feed of recently investigated indicators without schema bloat.
+
+2. **Backend API Endpoints**:
+   - Add `GET /api/ioc/recent` (and `GET /api/dashboard/recent-analyses`) to return the top N recently investigated indicators sorted by `updatedAt DESC`.
+   - Add `GET /api/dashboard/stats` to calculate live database metrics (Total IOCs, High/Critical Risk count, Unique Malware families count, Unique Threat Actors count).
+   - Ensure light payload queries selecting essential fields (`id`, `value`, `type`, `riskScore`, `riskLevel`, `updatedAt`, `analysisCount`) without returning heavy raw `sources` JSON.
+
+3. **Frontend Dashboard Integration**:
+   - Connect `getRecentAnalyses()` and `getDashboardStats()` in `frontend/src/services/api.ts` to the real backend endpoints.
+   - Remove hardcoded mock recent-investigation arrays from production display.
+   - Implement loading skeletons, empty state ("No investigations yet"), and error handling.
+   - Format database ISO timestamps cleanly into relative/formatted timestamps using standard frontend date utilities.
+
+4. **Report Link & Historical View Safety**:
+   - Clicking an indicator row or Report link navigates to `/ioc/:id`.
+   - `GET /api/ioc/:id` retrieves stored database records **without** triggering external API calls (VirusTotal, AbuseIPDB, OTX, NVD, MITRE), preserving rate limits.
+
+---
+
+## Proposed Changes
+
+### Backend
+
+#### [NEW] [`dashboard.controller.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/controllers/dashboard.controller.ts)
+- `getRecentInvestigationsController`: Returns recent IOC investigations (`take: 10`, `orderBy: { updatedAt: 'desc' }`).
+- `getDashboardStatsController`: Returns aggregate database metrics (total IOCs, high-risk count, malware families, threat actors).
+
+#### [NEW] [`dashboard.routes.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/routes/dashboard.routes.ts)
+- `GET /api/dashboard/stats`
+- `GET /api/dashboard/recent-analyses`
+
+#### [MODIFY] [`ioc.routes.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/routes/ioc.routes.ts)
+- Add `GET /api/ioc/recent` endpoint mapping to `getRecentInvestigationsController`.
+
+#### [MODIFY] [`app.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/app.ts)
+- Mount `/api/dashboard` routes.
+
+---
+
+### Frontend
+
+#### [MODIFY] [`api.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/services/api.ts)
+- Update `getRecentAnalyses()` to call `GET /api/dashboard/recent-analyses` (or `/api/ioc/recent`) and map backend ISO `updatedAt` timestamps.
+- Update `getDashboardStats()` to query live backend stats.
+
+#### [MODIFY] [`RecentAnalyses.tsx`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/components/dashboard/RecentAnalyses.tsx)
+- Add empty state message ("No investigations recorded yet. Scan an indicator to populate real-time telemetry.") when items list is empty.
+- Format relative timestamps (e.g. "Just now", "2m ago", "1h ago", or formatted date) from real DB `updatedAt` ISO strings.
+- Add clickable `Report ↗` link button navigating to `/ioc/:id`.
+
+#### [MODIFY] [`Dashboard.tsx`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/pages/Dashboard.tsx)
+- Wire refresh handler / state update when user returns to Dashboard after analyzing an IOC.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+- Create `backend/src/tests/dashboard.test.ts`:
+  1. `GET /api/ioc/recent` returns real database records ordered by `updatedAt DESC`.
+  2. `GET /api/dashboard/stats` returns accurate counts from PostgreSQL.
+  3. `POST /api/ioc/analyze` creates/updates an IOC, which then immediately appears at the top of `GET /api/ioc/recent`.
+  4. Repeated analysis of the same IOC increments `analysisCount`, updates `lastSeen`/`updatedAt`, and does not create duplicate database rows.
+  5. `GET /api/ioc/:id` returns stored database records without invoking external integrations.
+- Run full test suite (`npm test`) to verify all 14 test files pass with 0 errors.
+
+### Manual Verification
+1. Run PowerShell commands (`Invoke-RestMethod`) to test `GET /api/dashboard/stats` and `GET /api/ioc/recent`.
+2. Analyze a new IOC (`POST /api/ioc/analyze`).
+3. Query `GET /api/ioc/recent` again to verify the newly analyzed indicator appears first.
+4. Verify in the frontend UI that searching an IOC updates the Dashboard "Recently Investigated Indicators" list.

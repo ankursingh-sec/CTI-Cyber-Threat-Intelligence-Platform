@@ -1,0 +1,491 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String          @id @default(uuid())
+  name           String
+  email          String          @unique
+  passwordHash   String
+  role           UserRole        @default(ANALYST)
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  investigations Investigation[]
+  iocs           IOC[]           @relation("UserIOCs")
+  analysisJobs   AnalysisJob[]
+
+  @@index([email])
+}
+
+model Investigation {
+  id              String        @id @default(uuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String
+  description     String?       @db.Text
+  status          String        @default("ACTIVE")
+  iocId           String?
+  ioc             IOC?          @relation(fields: [iocId], references: [id], onDelete: SetNull)
+  notes           String?       @db.Text
+  aiAnalysis      Json?
+  isPrivate       Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  analysisJobs    AnalysisJob[]
+
+  @@index([userId])
+  @@index([iocId])
+  @@index([createdAt])
+}
+
+model IOC {
+  id              String          @id @default(uuid())
+  userId          String?
+  user            User?           @relation("UserIOCs", fields: [userId], references: [id], onDelete: SetNull)
+  value           String
+  type            IOCType
+  normalizedValue String
+  riskScore       Int             @default(0)
+  riskLevel       RiskLevel       @default(UNKNOWN)
+  sources         Json            @default("{}")
+  aiAnalysis      Json?
+  malware         String[]        @default([])
+  threatActors    String[]        @default([])
+  mitreTechniques String[]        @default([])
+  firstSeen       DateTime        @default(now())
+  lastSeen        DateTime        @default(now())
+  analysisCount   Int             @default(1)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  investigations  Investigation[]
+  threatActorIOCs ThreatActorIOC[]
+  malwareIOCs     MalwareIOC[]
+  analysisJobs    AnalysisJob[]
+
+  @@unique([normalizedValue, type])
+  @@index([userId])
+  @@index([normalizedValue])
+  @@index([type])
+  @@index([riskLevel])
+  @@index([createdAt])
+}
+
+enum JobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_WARNINGS
+  FAILED
+  CANCELLED
+}
+
+enum JobStage {
+  QUEUED
+  INITIALIZING
+  VIRUSTOTAL
+  ABUSEIPDB
+  OTX
+  NVD
+  MITRE
+  MALWARE
+  THREAT_ACTOR
+  CORRELATION
+  RISK_SCORING
+  TIMELINE
+  AI_ANALYSIS
+  FINALIZING
+  COMPLETED
+  FAILED
+}
+
+model AnalysisJob {
+  id              String         @id @default(uuid())
+  userId          String
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  investigationId String?
+  investigation   Investigation? @relation(fields: [investigationId], references: [id], onDelete: SetNull)
+  iocId           String?
+  ioc             IOC?           @relation(fields: [iocId], references: [id], onDelete: SetNull)
+  indicator       String
+  type            IOCType
+  status          JobStatus      @default(QUEUED)
+  stage           JobStage       @default(QUEUED)
+  progress        Int            @default(0)
+  attempts        Int            @default(0)
+  maxAttempts     Int            @default(3)
+  error           String?        @db.Text
+  providerStatus  Json?          @default("{}")
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  completedAt     DateTime?
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum UserRole {
+  ADMIN
+  ANALYST
+  VIEWER
+}
+
+enum IOCType {
+  IPv4
+  IPv6
+  DOMAIN
+  URL
+  MD5
+  SHA1
+  SHA256
+  CVE
+}
+
+enum RiskLevel {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+  UNKNOWN
+}
+
+model MitreTechnique {
+  id                String   @id @default(uuid())
+  externalId        String   @unique
+  name              String
+  description       String?  @db.Text
+  type              String   @default("attack-pattern")
+  isSubTechnique    Boolean  @default(false)
+  parentTechniqueId String?
+  tactics           String[] @default([])
+  url               String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  threatActorTechniques ThreatActorTechnique[]
+  malwareTechniques     MalwareTechnique[]
+
+  @@index([externalId])
+  @@index([isSubTechnique])
+  @@index([parentTechniqueId])
+}
+
+model MitreGroup {
+  id          String   @id @default(uuid())
+  externalId  String   @unique
+  name        String
+  description String?  @db.Text
+  aliases     String[] @default([])
+  url         String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([externalId])
+  @@index([name])
+}
+
+model MitreSoftware {
+  id          String   @id @default(uuid())
+  externalId  String   @unique
+  name        String
+  description String?  @db.Text
+  aliases     String[] @default([])
+  type        String   @default("malware")
+  url         String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([externalId])
+  @@index([name])
+  @@index([type])
+}
+
+model MitreRelationship {
+  id               String   @id @default(uuid())
+  sourceId         String
+  targetId         String
+  relationshipType String
+  description      String?  @db.Text
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([sourceId, targetId, relationshipType])
+  @@index([sourceId])
+  @@index([targetId])
+  @@index([relationshipType])
+}
+
+model ThreatActor {
+  id            String    @id @default(uuid())
+  name          String    @unique
+  aliases       String[]  @default([])
+  description   String?   @db.Text
+  riskLevel     RiskLevel @default(HIGH)
+  motivation    String?
+  targetSectors String[]  @default([])
+  targetRegions String[]  @default([])
+  origin        String?
+  firstObserved DateTime?
+  lastObserved  DateTime?
+  confidence    String?   @default("HIGH")
+  sources       Json?     @default("{}")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  threatActorMalware    ThreatActorMalware[]
+  threatActorIOCs       ThreatActorIOC[]
+  threatActorTechniques ThreatActorTechnique[]
+  campaigns             Campaign[]
+
+  @@index([name])
+}
+
+enum MalwareType {
+  RANSOMWARE
+  TROJAN
+  RAT
+  STEALER
+  SPYWARE
+  BOTNET
+  WORM
+  ROOTKIT
+  BACKDOOR
+  LOADER
+  DROPPER
+  BANKING_TROJAN
+  INFORMATION_STEALER
+  WIPER
+  CRYPTOMINER
+  WEB_SHELL
+  OTHER
+  UNKNOWN
+}
+
+model MalwareFamily {
+  id               String        @id @default(uuid())
+  name             String        @unique
+  aliases          String[]      @default([])
+  family           String?
+  type             String?       @default("Trojan")
+  familyType       MalwareType   @default(UNKNOWN)
+  severity         RiskLevel     @default(HIGH)
+  description      String?       @db.Text
+  hashes           Json?         @default("{}")
+  platforms        String[]      @default([])
+  capabilities     String[]      @default([])
+  tags             String[]      @default([])
+  confidence       String?       @default("HIGH")
+  sourceReferences Json?         @default("{}")
+  firstSeen        DateTime?
+  lastSeen         DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  threatActorMalware ThreatActorMalware[]
+  malwareIOCs        MalwareIOC[]
+  malwareTechniques  MalwareTechnique[]
+
+  @@index([name])
+  @@index([familyType])
+}
+
+model MalwareIOC {
+  id               String        @id @default(uuid())
+  malwareId        String
+  malware          MalwareFamily @relation(fields: [malwareId], references: [id], onDelete: Cascade)
+  iocId            String
+  ioc              IOC           @relation(fields: [iocId], references: [id], onDelete: Cascade)
+  confidence       String        @default("HIGH")
+  source           String        @default("VirusTotal")
+  relationshipType String        @default("PAYLOAD")
+  firstSeen        DateTime?
+  lastSeen         DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@unique([malwareId, iocId])
+  @@index([malwareId])
+  @@index([iocId])
+}
+
+model MalwareTechnique {
+  id               String          @id @default(uuid())
+  malwareId        String
+  malware          MalwareFamily   @relation(fields: [malwareId], references: [id], onDelete: Cascade)
+  techniqueId      String?
+  technique        MitreTechnique? @relation(fields: [techniqueId], references: [id], onDelete: SetNull)
+  externalId       String
+  confidence       String          @default("HIGH")
+  source           String          @default("MITRE ATT&CK")
+  evidence         String?         @db.Text
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([malwareId, externalId])
+  @@index([malwareId])
+  @@index([externalId])
+}
+
+model Campaign {
+  id              String       @id @default(uuid())
+  name            String       @unique
+  description     String?      @db.Text
+  threatActorId   String?
+  threatActor     ThreatActor? @relation(fields: [threatActorId], references: [id], onDelete: SetNull)
+  startDate       DateTime?
+  endDate         DateTime?
+  targetedSectors String[]     @default([])
+  targetedRegions String[]     @default([])
+  confidence      String?      @default("MEDIUM")
+  sources         Json?        @default("{}")
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([name])
+  @@index([threatActorId])
+}
+
+model ThreatActorIOC {
+  id               String      @id @default(uuid())
+  threatActorId    String
+  threatActor      ThreatActor @relation(fields: [threatActorId], references: [id], onDelete: Cascade)
+  iocId            String
+  ioc              IOC         @relation(fields: [iocId], references: [id], onDelete: Cascade)
+  confidence       String      @default("MEDIUM")
+  source           String      @default("AlienVault OTX")
+  relationshipType String      @default("associated_infrastructure")
+  firstSeen        DateTime?
+  lastSeen         DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@unique([threatActorId, iocId])
+  @@index([threatActorId])
+  @@index([iocId])
+}
+
+model ThreatActorMalware {
+  id               String        @id @default(uuid())
+  threatActorId    String
+  threatActor      ThreatActor   @relation(fields: [threatActorId], references: [id], onDelete: Cascade)
+  malwareId        String
+  malware          MalwareFamily @relation(fields: [malwareId], references: [id], onDelete: Cascade)
+  confidence       String        @default("HIGH")
+  source           String        @default("MITRE ATT&CK")
+  relationshipType String        @default("uses")
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@unique([threatActorId, malwareId])
+  @@index([threatActorId])
+  @@index([malwareId])
+}
+
+model ThreatActorTechnique {
+  id               String          @id @default(uuid())
+  threatActorId    String
+  threatActor      ThreatActor     @relation(fields: [threatActorId], references: [id], onDelete: Cascade)
+  techniqueId      String?
+  technique        MitreTechnique? @relation(fields: [techniqueId], references: [id], onDelete: SetNull)
+  externalId       String
+  confidence       String          @default("HIGH")
+  source           String          @default("MITRE ATT&CK")
+  evidence         String?         @db.Text
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([threatActorId, externalId])
+  @@index([threatActorId])
+  @@index([externalId])
+}
+
+enum NewsCategory {
+  GENERAL
+  VULNERABILITY
+  MALWARE
+  RANSOMWARE
+  THREAT_ACTOR
+  DATA_BREACH
+  PHISHING
+  EXPLOITATION
+  CLOUD_SECURITY
+  NETWORK_SECURITY
+  APPLICATION_SECURITY
+  MOBILE_SECURITY
+  AI_SECURITY
+  INCIDENT_RESPONSE
+  GOVERNMENT_ADVISORY
+}
+
+model NewsArticle {
+  id              String       @id @default(uuid())
+  title           String
+  summary         String       @db.Text
+  content         String?      @db.Text
+  canonicalUrl    String       @unique
+  sourceName      String
+  sourceUrl       String?
+  author          String?
+  publishedAt     DateTime     @default(now())
+  fetchedAt       DateTime     @default(now())
+  imageUrl        String?
+  category        NewsCategory @default(GENERAL)
+  tags            String[]     @default([])
+  language        String?      @default("en")
+  externalId      String?
+  contentHash     String?      @unique
+  cveIds          String[]     @default([])
+  malwareNames    String[]     @default([])
+  threatActors    String[]     @default([])
+  mitreTechniques String[]     @default([])
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([publishedAt])
+  @@index([sourceName])
+  @@index([category])
+  @@index([createdAt])
+}
+
+enum CorrelationConfidence {
+  VERY_HIGH
+  HIGH
+  MEDIUM
+  LOW
+}
+
+model CorrelationRelationship {
+  id               String                @id @default(uuid())
+  sourceEntityType String                // IOC, IP, DOMAIN, URL, HASH, CVE, MALWARE, THREAT_ACTOR, MITRE, NEWS
+  sourceEntityId   String
+  targetEntityType String                // IOC, IP, DOMAIN, URL, HASH, CVE, MALWARE, THREAT_ACTOR, MITRE, NEWS
+  targetEntityId   String
+  relationshipType String                // ASSOCIATED_WITH, USED_BY, INDICATES_TECHNIQUE, SAME_INFRASTRUCTURE, SAME_DOMAIN, SAME_IP, MENTIONS, EXPLOITED_BY, DROPPED_BY, DELIVERED_BY, etc.
+  confidence       CorrelationConfidence @default(HIGH)
+  evidence         String                @db.Text
+  source           String                // VirusTotal, AlienVault OTX, AbuseIPDB, NIST NVD, MITRE ATT&CK, News Feed, Correlation Engine
+  firstSeen        DateTime              @default(now())
+  lastSeen         DateTime              @default(now())
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  @@unique([sourceEntityType, sourceEntityId, targetEntityType, targetEntityId, relationshipType])
+  @@index([sourceEntityType, sourceEntityId])
+  @@index([targetEntityType, targetEntityId])
+  @@index([relationshipType])
+  @@index([confidence])
+  @@index([updatedAt])
+}
+
+
+
+

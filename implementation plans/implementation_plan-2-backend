@@ -1,0 +1,137 @@
+# Implementation Plan — Phase 1: Backend Foundation
+
+This plan outlines the implementation of the backend foundation for the Cyber Threat Intelligence (CTI) Platform inside `backend/`.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> - **Database Requirement**: MongoDB connection is required for persistent data storage (`MONGODB_URI`). In local development without a running MongoDB daemon, the application gracefully reports disconnected database state on `/api/health` and provides standard error handling for database operations.
+> - **Validation & Security**: Built with Zod schema validation, Helmet security headers, CORS origin protection, JWT authentication middleware, and express-rate-limit.
+> - **Testing**: Uses Vitest and Supertest for unit testing the IOC detector regex engine and integration testing auth/IOC endpoints.
+
+---
+
+## Proposed Changes
+
+### 1. Project Configuration & Dependencies (`backend/`)
+
+#### [MODIFY] [`backend/package.json`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/package.json)
+Install production dependencies: `express`, `cors`, `helmet`, `dotenv`, `mongoose`, `zod`, `pino`, `pino-http`, `pino-pretty`, `jsonwebtoken`, `bcryptjs`, `express-rate-limit`.
+Install dev dependencies: `typescript`, `@types/express`, `@types/cors`, `@types/node`, `@types/jsonwebtoken`, `@types/bcryptjs`, `@types/supertest`, `vitest`, `supertest`, `tsx`.
+
+#### [NEW] [`backend/tsconfig.json`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/tsconfig.json)
+TypeScript compiler configuration targeting ES2022 / Node18+ with strict mode enabled.
+
+#### [NEW] [`backend/.env.example`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/.env.example) & [`backend/.gitignore`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/.gitignore)
+Environment template and git ignore rules.
+
+---
+
+### 2. Core Config & Utility Layer
+
+#### [NEW] [`backend/src/config/env.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/config/env.ts)
+Zod-validated environment variable loader (`PORT`, `NODE_ENV`, `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `FRONTEND_URL`).
+
+#### [NEW] [`backend/src/config/database.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/config/database.ts)
+Mongoose connection setup with event listeners and connection health status helper.
+
+#### [NEW] [`backend/src/utils/apiResponse.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/utils/apiResponse.ts)
+Standardized success and error JSON response helpers matching prompt specification.
+
+#### [NEW] [`backend/src/utils/asyncHandler.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/utils/asyncHandler.ts)
+Wrapper for Express async route handlers to catch exceptions and forward to global error handler.
+
+#### [NEW] [`backend/src/utils/iocDetector.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/utils/iocDetector.ts)
+Regex detection and normalization engine for IPv4, IPv6, DOMAIN, URL, MD5, SHA1, SHA256, CVE.
+
+#### [NEW] [`backend/src/types/index.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/types/index.ts)
+TypeScript interfaces and types for IOCs, Users, Auth tokens, Request context.
+
+---
+
+### 3. Models & Database Schemas
+
+#### [NEW] [`backend/src/models/User.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/models/User.ts)
+Mongoose user schema with password hashing hooks (`bcryptjs`), role definitions (`ADMIN`, `ANALYST`, `VIEWER`), and instance methods.
+
+#### [NEW] [`backend/src/models/IOC.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/models/IOC.ts)
+Mongoose IOC schema with composite unique index (`normalizedValue` + `type`), indexes for fast lookup and filtering.
+
+---
+
+### 4. Middleware & Validation Layer
+
+#### [NEW] [`backend/src/middleware/error.middleware.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/middleware/error.middleware.ts)
+Global error handler intercepting AppErrors, Zod validation errors, and Mongo duplicate key errors.
+
+#### [NEW] [`backend/src/middleware/auth.middleware.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/middleware/auth.middleware.ts)
+JWT authentication middleware and role-based access authorization middleware.
+
+#### [NEW] [`backend/src/middleware/validation.middleware.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/middleware/validation.middleware.ts)
+Generic Zod schema request body/query parameter validation middleware.
+
+#### [NEW] [`backend/src/middleware/rateLimit.middleware.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/middleware/rateLimit.middleware.ts)
+Express rate limiters for auth routes and general API endpoints.
+
+#### [NEW] [`backend/src/validators/auth.validator.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/validators/auth.validator.ts) & [`backend/src/validators/ioc.validator.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/validators/ioc.validator.ts)
+Zod schemas for registration, login, IOC analysis request, and query parameters.
+
+---
+
+### 5. Business Logic Services & Controllers
+
+#### [NEW] [`backend/src/services/auth.service.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/auth.service.ts)
+User registration, password comparison, and JWT generation logic.
+
+#### [NEW] [`backend/src/services/ioc.service.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/ioc.service.ts)
+IOC detection, normalization, find-or-create logic, single IOC retrieval, and paginated query filtering.
+
+#### [NEW] [`backend/src/controllers/auth.controller.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/controllers/auth.controller.ts) & [`backend/src/controllers/ioc.controller.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/controllers/ioc.controller.ts)
+Thin controllers delegating request payloads to services and returning standardized responses.
+
+---
+
+### 6. Express App & Routes Integration
+
+#### [NEW] [`backend/src/routes/health.routes.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/routes/health.routes.ts)
+`GET /api/health` returning success, message, timestamp, and database connectivity.
+
+#### [NEW] [`backend/src/routes/auth.routes.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/routes/auth.routes.ts)
+`POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`.
+
+#### [NEW] [`backend/src/routes/ioc.routes.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/routes/ioc.routes.ts)
+`POST /api/ioc/analyze`, `GET /api/ioc`, `GET /api/ioc/:id`.
+
+#### [NEW] [`backend/src/integrations/.gitkeep`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/integrations/.gitkeep)
+Placeholder directory for future Phase 2 CTI integrations (VirusTotal, AbuseIPDB, OTX, Shodan, NVD, MITRE).
+
+#### [NEW] [`backend/src/app.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/app.ts) & [`backend/src/server.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/server.ts)
+Express app configuration and server startup script.
+
+---
+
+### 7. Test Suite (`backend/tests/`)
+
+#### [NEW] [`backend/tests/unit/iocDetector.test.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/tests/unit/iocDetector.test.ts)
+Unit tests for IPv4, IPv6, Domain, URL, MD5, SHA1, SHA256, CVE, and invalid input detection.
+
+#### [NEW] [`backend/tests/integration/auth.test.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/tests/integration/auth.test.ts) & [`backend/tests/integration/ioc.test.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/tests/integration/ioc.test.ts)
+Integration tests for auth and IOC endpoints using Vitest & Supertest.
+
+#### [NEW] [`backend/README.md`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/README.md)
+Comprehensive documentation covering setup, environment variables, API documentation, and testing.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+- Run `npm test` inside `backend/` to run all Vitest unit and integration tests.
+- Run `npx tsc --noEmit` inside `backend/` to verify zero TypeScript errors.
+
+### Manual Verification
+- Launch backend with `npm --prefix backend run dev`.
+- Verify `GET http://localhost:5000/api/health`.
+- Test registration, login, `/api/auth/me`, `/api/ioc/analyze`, `/api/ioc`, `/api/ioc/:id`.

@@ -1,0 +1,110 @@
+# Phase 6 — MITRE ATT&CK Intelligence & Correlation (plus PDF Export Fix)
+
+This implementation plan outlines the integration of official MITRE ATT&CK Enterprise threat intelligence into the CTI platform, along with fixing the PDF export feature in the frontend UI.
+
+## Overview & Architecture Rules
+
+1. **Contextual Intelligence Layer**: MITRE ATT&CK provides behavioral and adversary context, **not** IOC reputation scores. MITRE ATT&CK associations will **never** automatically alter or inflate the IOC risk score.
+2. **Local Knowledge Store**: The official MITRE ATT&CK Enterprise STIX dataset will be downloaded and ingested locally into PostgreSQL via an idempotent importer (`npm run mitre:sync`). No live external HTTP requests will be made during individual IOC scans.
+3. **IOC Correlation**: IOC threat context (malware families, threat actor references, technique tags from VirusTotal/OTX) will be mapped to local MITRE Software, Group, and Technique entities.
+4. **Preserve Existing Stack**: Do not reset Prisma database (`no prisma migrate reset`, `no prisma db push`). Use clean Prisma migrations. Maintain existing VirusTotal, AbuseIPDB, AlienVault OTX, and NVD integrations.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> - **Schema Migration**: A new Prisma migration `add_mitre_models` will be generated and run via `npx prisma migrate dev`. Existing data in PostgreSQL will be preserved.
+> - **MITRE Data Ingestion**: `npm run mitre:sync` will fetch ~15MB of official Enterprise ATT&CK STIX JSON from MITRE's repository and populate local PostgreSQL tables.
+> - **PDF Export Fix**: The placeholder `alert(...)` calls in `IOCReport.tsx` and `Reports.tsx` will be replaced with an operational PDF download utility (rendering clean PDF reports via styled print document / blob download).
+
+---
+
+## Proposed Changes
+
+### Backend Database Schema & Migrations
+
+#### [MODIFY] [`schema.prisma`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/prisma/schema.prisma)
+- Add `MitreTechnique` model (`id`, `externalId`, `name`, `description`, `type`, `isSubTechnique`, `parentTechniqueId`, `tactics`, `url`, timestamps).
+- Add `MitreGroup` model (`id`, `externalId`, `name`, `description`, `aliases`, `url`, timestamps).
+- Add `MitreSoftware` model (`id`, `externalId`, `name`, `description`, `aliases`, `type`, `url`, timestamps).
+- Add `MitreRelationship` model (`id`, `sourceId`, `targetId`, `relationshipType`, `description`, timestamps, indices on sourceId, targetId, relationshipType).
+
+---
+
+### Backend Data Importer & CLI
+
+#### [NEW] [`mitreImporter.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/mitreImporter.ts)
+- Ingestion logic fetching official STIX 2.1 JSON bundle from MITRE CTI repo.
+- Parses `attack-pattern` (techniques/sub-techniques), `intrusion-set` (groups), `malware`/`tool` (software), and `relationship` objects (`uses`, `subtechnique-of`).
+- Idempotently upserts records into PostgreSQL avoiding duplicates.
+
+#### [NEW] [`syncMitre.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/scripts/syncMitre.ts)
+- Command-line runner for `mitreImporter`.
+- Structured logging output: `MITRE_SYNC_STARTED`, `MITRE_SYNC_COMPLETED`, `MITRE_SYNC_FAILED` with record counts and duration.
+
+#### [MODIFY] [`package.json`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/package.json)
+- Add `"mitre:sync": "ts-node src/scripts/syncMitre.ts"` script.
+
+---
+
+### Backend MITRE Services & API Routes
+
+#### [NEW] [`mitreService.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/mitreService.ts)
+- Queries local PostgreSQL MITRE tables.
+- Methods: `getTechniqueByExternalId`, `searchTechniques`, `getSubTechniques`, `getTechniquesByTactic`, `getSoftwareByExternalId`, `getGroupByExternalId`, `correlateIOCContext`.
+
+#### [NEW] [`mitre.routes.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/routes/mitre.routes.ts)
+- `GET /api/mitre/techniques` (list with tactic filter & pagination)
+- `GET /api/mitre/techniques/:id` (technique details + subtechniques + software + groups)
+- `GET /api/mitre/search?q=` (search by technique ID, name, or description)
+- `GET /api/mitre/groups/:id` (group details + techniques)
+- `GET /api/mitre/software/:id` (software details + techniques)
+
+#### [MODIFY] [`app.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/app.ts)
+- Mount `/api/mitre` routes.
+
+#### [MODIFY] [`iocAnalysisService.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/iocAnalysisService.ts) & [`iocService.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/iocService.ts)
+- Integrate `mitreService.correlateIOCContext` into the analysis pipeline.
+- Return structured `mitre` response block under `sources.mitre` with `SUCCESS` or `NOT_FOUND`.
+- Ensure MITRE findings are purely contextual and **do not modify** `riskScore`.
+
+---
+
+### Frontend Components & Pages
+
+#### [NEW] [`pdfExport.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/utils/pdfExport.ts)
+- Utility to format and generate printable/downloadable threat intelligence PDF reports for IOCs and threat summaries.
+
+#### [MODIFY] [`IOCReport.tsx`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/pages/IOCReport.tsx) & [`Reports.tsx`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/pages/Reports.tsx)
+- Wire `Export PDF` buttons to the real PDF generation utility instead of `alert(...)`.
+
+#### [MODIFY] [`MITRETechniquesList.tsx`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/components/ioc/MITRETechniquesList.tsx)
+- Enhance component to display full MITRE context: technique ID, name, tactic, sub-techniques, description, associated software, associated threat actors/groups, and official ATT&CK links.
+
+#### [NEW] [`MitreTechniqueDetails.tsx`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/pages/MitreTechniqueDetails.tsx)
+- Dedicated view page/drawer at `/mitre/techniques/:id` displaying comprehensive ATT&CK technique breakdown, sub-techniques, tactics, software, and groups.
+
+#### [MODIFY] [`App.tsx`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/App.tsx)
+- Register route for `/mitre/techniques/:id`.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+- Run existing and new Vitest suites:
+  - `mitreImporter.test.ts`: Idempotency, duplicate prevention, STIX parsing.
+  - `mitreService.test.ts`: Lookup by ID (T1059, T1059.001), tactic search, invalid ID handling.
+  - `mitre.routes.test.ts`: API response shapes and parameter validation.
+  - `iocAnalysisService.test.ts`: Verify MITRE correlation returns structured results and leaves `riskScore` unaltered.
+- Run `npm test` across backend test suite to ensure zero regressions in VirusTotal, AbuseIPDB, AlienVault OTX, or NIST NVD integrations.
+
+### Manual Verification
+1. Run `npm run mitre:sync` in backend and verify log metrics.
+2. In PowerShell, query backend endpoints:
+   - `Invoke-RestMethod -Uri "http://localhost:5000/api/mitre/techniques/T1059"`
+   - `Invoke-RestMethod -Uri "http://localhost:5000/api/mitre/techniques/T1059.001"`
+   - `Invoke-RestMethod -Uri "http://localhost:5000/api/mitre/search?q=PowerShell"`
+3. Analyze an IOC (`POST /api/ioc/analyze`) via API / UI and verify the `mitre` contextual object in response.
+4. Verify clicking "Export PDF" in the frontend downloads a formatted PDF report file without alert popup dialogs.

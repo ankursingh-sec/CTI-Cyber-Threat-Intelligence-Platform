@@ -1,0 +1,88 @@
+# Implementation Plan — PostgreSQL & Prisma ORM Migration
+
+This plan outlines the database layer migration of the CTI Platform backend from MongoDB / Mongoose to **PostgreSQL** using **Prisma ORM**.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> - **Database Engine**: Replacing MongoDB connection with PostgreSQL (`DATABASE_URL=postgresql://postgres:postgres@localhost:5432/cti_platform?schema=public`).
+> - **ORM & Code Cleanup**: Mongoose ODM is removed in favor of `@prisma/client` and `prisma`. Mongoose model files (`src/models/User.ts` and `src/models/IOC.ts`) will be replaced by Prisma Schema and generated Prisma Client types.
+> - **Schema Enums & Unique Constraints**: `UserRole`, `IOCType`, and `RiskLevel` are defined as native Prisma Enums. Composite unique constraint `@@unique([normalizedValue, type])` is enforced in PostgreSQL.
+
+---
+
+## Proposed Changes
+
+### 1. Dependencies & Environment Configuration
+
+#### [MODIFY] [`backend/package.json`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/package.json)
+- Uninstall `mongoose`.
+- Install `@prisma/client`.
+- Install `prisma` as a dev dependency.
+
+#### [MODIFY] [`backend/.env.example`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/.env.example) & [`backend/.env`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/.env)
+- Replace `MONGODB_URI` with `DATABASE_URL="postgresql://postgres:postgres@localhost:5432/cti_platform?schema=public"`.
+
+---
+
+### 2. Prisma Schema Definition (`backend/prisma/`)
+
+#### [NEW] [`backend/prisma/schema.prisma`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/prisma/schema.prisma)
+Define PostgreSQL datasource, Prisma Client generator, Enums, and Models:
+- `enum UserRole { ADMIN ANALYST VIEWER }`
+- `enum IOCType { IPv4 IPv6 DOMAIN URL MD5 SHA1 SHA256 CVE }`
+- `enum RiskLevel { CRITICAL HIGH MEDIUM LOW UNKNOWN }`
+- `model User`: `id` (UUID), `name`, `email` (unique), `passwordHash`, `role`, `isActive`, timestamps.
+- `model IOC`: `id` (UUID), `value`, `type`, `normalizedValue`, `riskScore`, `riskLevel`, `sources` (Json), `malware` (String[]), `threatActors` (String[]), `mitreTechniques` (String[]), `firstSeen`, `lastSeen`, `analysisCount`, timestamps, composite unique `@@unique([normalizedValue, type])`.
+
+---
+
+### 3. Database Client & Configuration
+
+#### [DELETE] [`backend/src/config/database.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/config/database.ts)
+#### [NEW] [`backend/src/config/prisma.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/config/prisma.ts)
+Singleton Prisma client instance with `connectDB()` and `getDBStatus()` helper querying PostgreSQL via `$queryRaw`.
+
+#### [MODIFY] [`backend/src/config/env.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/config/env.ts)
+Update Zod schema validation from `MONGODB_URI` to `DATABASE_URL`.
+
+---
+
+### 4. Service Layer Updates
+
+#### [MODIFY] [`backend/src/services/auth.service.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/auth.service.ts)
+Replace Mongoose methods with Prisma queries:
+- `prisma.user.findUnique({ where: { email } })`
+- `prisma.user.create(...)`
+- `prisma.user.findUnique({ where: { id } })`
+
+#### [MODIFY] [`backend/src/services/ioc.service.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/ioc.service.ts)
+Replace Mongoose methods with Prisma queries:
+- `prisma.iOC.findUnique({ where: { normalizedValue_type: { normalizedValue, type } } })`
+- `prisma.iOC.update(...)`
+- `prisma.iOC.create(...)`
+- `prisma.iOC.findMany(...)` & `prisma.iOC.count(...)`
+
+---
+
+### 5. Middleware & Model Cleanup
+
+#### [DELETE] [`backend/src/models/User.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/models/User.ts)
+#### [DELETE] [`backend/src/models/IOC.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/models/IOC.ts)
+
+#### [MODIFY] [`backend/src/middleware/error.middleware.ts`](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/middleware/error.middleware.ts)
+Add handler for `PrismaClientKnownRequestError` (code `P2002` for unique constraint violations).
+
+---
+
+## Verification Plan
+
+### Automated Verification
+- Run `npx prisma generate` inside `backend/`.
+- Run `npx tsc --noEmit` inside `backend/` to verify zero type errors.
+- Run `npm test` inside `backend/` to verify Vitest test suite passes.
+
+### Manual Verification
+- Test `GET http://localhost:5000/api/health` checking database status.

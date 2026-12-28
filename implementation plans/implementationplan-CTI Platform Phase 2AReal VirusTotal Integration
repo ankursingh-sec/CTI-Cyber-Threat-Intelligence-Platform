@@ -1,0 +1,91 @@
+# Implementation Plan — CTI Platform Phase 2A: Real VirusTotal Integration
+
+Implement real **VirusTotal API v3** integration for the CTI Platform IOC analysis pipeline.
+
+## User Review Required
+
+> [!IMPORTANT]
+> - **Environment Variable**: Requires `VIRUSTOTAL_API_KEY` in `backend/.env`. If omitted or invalid, requests return status `UNAUTHORIZED` or `UNAVAILABLE` without crashing.
+> - **No Schema Changes**: Uses existing `sources Json` field in the Prisma `IOC` model. No database reset or migrations needed.
+> - **Caching / Freshness**: Reuses VirusTotal results if less than 24 hours old (`sources.virusTotal.analyzedAt`).
+> - **Supported Types**: `IPv4`, `IPv6`, `DOMAIN`, `URL`, `MD5`, `SHA1`, `SHA256`. `CVE` receives status `NOT_APPLICABLE`.
+
+---
+
+## Proposed Changes
+
+### Environment Configuration
+
+#### [MODIFY] [.env.example](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/.env.example)
+- Add `VIRUSTOTAL_API_KEY=` placeholder.
+
+---
+
+### VirusTotal Integration Module
+
+#### [NEW] [virustotal.types.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/integrations/virustotal/virustotal.types.ts)
+- Define `VTSourceStatus` enum (`SUCCESS`, `NOT_FOUND`, `NOT_APPLICABLE`, `UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `TIMEOUT`, `UNAVAILABLE`, `ERROR`).
+- Define `IVirusTotalNormalizedResult` interface.
+- Define raw VirusTotal v3 response types.
+
+#### [NEW] [virustotal.client.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/integrations/virustotal/virustotal.client.ts)
+- Implement `VirusTotalClient` class using standard `fetch` with 10-second timeout (`AbortController`).
+- Pass `x-apikey` header.
+- Endpoint handlers:
+  - IPs: `/api/v3/ip_addresses/{ip}`
+  - Domains: `/api/v3/domains/{domain}`
+  - URLs: `/api/v3/urls/{base64_url_id}`
+  - Hashes: `/api/v3/files/{hash}`
+- Map HTTP status codes (401 -> `UNAUTHORIZED`, 403 -> `FORBIDDEN`, 404 -> `NOT_FOUND`, 429 -> `RATE_LIMITED`, 5xx -> `UNAVAILABLE`).
+
+#### [NEW] [virustotal.service.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/integrations/virustotal/virustotal.service.ts)
+- Implement `fetchVirusTotalIntelligence(type, normalizedValue)` orchestrator.
+- Return normalized response structure matching Section 8 of spec.
+
+---
+
+### Risk Scoring Utility
+
+#### [NEW] [riskScorer.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/utils/riskScorer.ts)
+- Implement `calculateVirusTotalRiskScore(vtResult)`.
+- Calculates deterministic initial risk score (0-100) and maps to `riskLevel` (`UNKNOWN`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
+
+---
+
+### IOC Pipeline Integration
+
+#### [MODIFY] [ioc.service.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/ioc.service.ts)
+- Update `analyzeAndStoreIOC`:
+  1. Check existing record for fresh `sources.virusTotal` (< 24 hrs).
+  2. If stale or missing, invoke `fetchVirusTotalIntelligence()`.
+  3. Update `sources.virusTotal`, calculate initial `riskScore` and `riskLevel`.
+  4. Save updated IOC in Neon PostgreSQL via Prisma.
+
+---
+
+### Unit & Integration Testing
+
+#### [NEW] [virustotal.test.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/tests/unit/virustotal.test.ts)
+- Test VirusTotal response normalization (malicious, suspicious, harmless, missing fields, invalid response).
+
+#### [NEW] [virustotal.integration.test.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/tests/integration/virustotal.integration.test.ts)
+- Test pipeline with mocked VirusTotal HTTP responses for 200 OK, 401, 403, 404, 429, 500, and timeout.
+
+---
+
+### Documentation
+
+#### [NEW] [VIRUSTOTAL_INTEGRATION.md](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/docs/VIRUSTOTAL_INTEGRATION.md)
+- Complete manual testing guide, environment configuration instructions, risk formula details, and endpoint mappings.
+
+---
+
+## Verification Plan
+
+### Automated Verification
+- Run `npm test` to execute unit & mocked integration tests.
+
+### Manual Verification
+- Add a valid `VIRUSTOTAL_API_KEY` to `backend/.env`.
+- Call `POST /api/ioc/analyze` with `8.8.8.8` or `example.com` via cURL / PowerShell.
+- Verify real detections, normalized `sources.virusTotal` object, risk score, and PostgreSQL record updates.

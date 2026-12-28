@@ -1,0 +1,143 @@
+# Implementation Plan - Cyber Threat Intelligence (CTI) Platform Frontend
+
+Build a complete, enterprise-grade Cyber Threat Intelligence (CTI) & SOC platform frontend using React, Vite, TypeScript, Tailwind CSS, Recharts, Lucide React, and React Router.
+
+## Visual Design System & SOC Aesthetics
+- **Theme**: Dark SOC Theme (Navy/Charcoal background `#0b0f19`, deep slate card surfaces `#111827`, subtle slate borders `#1e293b`).
+- **Color Palette**:
+  - Primary Accent: Cyber Blue (`#3b82f6` / `#2563eb`)
+  - Secondary Accent: Deep Purple (`#8b5cf6`)
+  - Severity Badges:
+    - **CRITICAL**: Bright Red (`#ef4444`, bg `#450a0a/40`, border `#991b1b`)
+    - **HIGH**: Orange-Red (`#f97316`, bg `#431407/40`, border `#9a3412`)
+    - **MEDIUM**: Amber/Yellow (`#eab308`, bg `#422006/40`, border `#854d0e`)
+    - **LOW**: Cyan/Blue (`#06b6d4`, bg `#083344/40`, border `#155e75`)
+    - **CLEAN/INFO**: Emerald Green (`#10b981`, bg `#064e3b/40`, border `#065f46`)
+- **Typography & Components**: High density, readable fonts (Inter/system-ui), crisp borders, micro-glows on hover, clean spacing, clear visual hierarchy.
+
+---
+
+## Responsive Architecture
+- **Desktop (1366px+)**: Left persistent sidebar (collapsible option), topbar with global search & notifications, multi-column grid dashboard, wide data tables with column sorting & filtering, side-by-side split panels.
+- **Mobile (<768px)**: Bottom sticky navbar, top bar with mobile hamburger drawer for extra settings, full-width touch-friendly cards instead of wide tables, vertically stacked metrics, collapsible panels, touch target >= 44px, overflow-x hidden.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> All data services are built asynchronously using `services/api.ts` with typed interfaces. This allows seamless integration with a live Express/Node.js CTI API backend in the future without changing component contracts.
+
+---
+
+## Proposed Changes
+
+### Project Setup & Boilerplate
+- Initialize Vite + React + TypeScript app in workspace root.
+- Install dependencies: `tailwindcss`, `@tailwindcss/vite` (or `autoprefixer` + `postcss`), `lucide-react`, `recharts`, `axios`, `react-router-dom`, `socket.io-client`.
+
+### Data Models & Types (`src/types/index.ts`)
+- `IOC`, `IOCType` ('IP'|'Domain'|'URL'|'MD5'|'SHA256'|'CVE'), `RiskLevel` ('CRITICAL'|'HIGH'|'MEDIUM'|'LOW'|'CLEAN')
+- `IntelligenceSources` (VirusTotal, AbuseIPDB, AlienVault OTX, Shodan, CISA)
+- `ThreatActor` (APT28, Lazarus, APT29, Sandworm, FIN7, etc.)
+- `MalwareFamily` (Emotet, AgentTesla, Formbook, Remcos, LockBit, etc.)
+- `CVE` (CVSS score, severity, description, affected software, wild exploitation status)
+- `MITRETactic`, `MITRETechnique` (T1059, T1071, T1053, T1486, etc.)
+- `ThreatReport`, `TimelineEvent`, `SystemAlert`, `UserSetting`
+
+### Centralized Mock Data & API Service (`src/mock/data.ts` & `src/services/api.ts`)
+- Realistic threat data for 20+ IOCs, 10+ Threat Actors, 10+ Malware Families, 15+ CVEs, full MITRE ATT&CK framework data, 10+ Threat Reports, and Timeline events.
+- Async API helper functions simulating network latency (200-400ms) with customizable error/loading toggles.
+
+### Components Architecture
+
+#### `src/components/layout/`
+- `Sidebar.tsx`: Desktop persistent navigation with badge indicators, logo, user session badge.
+- `Topbar.tsx`: Global instant search bar, notification drawer bell with unread indicator, analyst status tag.
+- `MobileNav.tsx`: Bottom bar navigation for quick switching on mobile devices.
+- `PageHeader.tsx`: Dynamic page title, breadcrumbs, action buttons.
+
+#### `src/components/common/`
+- `Badge.tsx`: Severity badge component with glow styling.
+- `Card.tsx`: Dark glass/slate container card with optional header & glow.
+- `Button.tsx`: Cyber-styled button variants (primary, secondary, danger, outline).
+- `Table.tsx`: Responsive data table with mobile card fallback view.
+- `Modal.tsx`: Accessible overlay modal dialog.
+- `SearchInput.tsx`: Search bar with filter tags and auto-suggestions.
+- `EmptyState.tsx`: High quality empty state indicator with icons and action hints.
+- `SkeletonLoader.tsx`: Animated dark shimmer loading placeholders for cards and tables.
+
+#### `src/components/ioc/`
+- `IOCSearch.tsx`: Hero search bar supporting multi-type validation, format auto-detection, and quick clickable sample IOC pills.
+- `ThreatScoreGauge.tsx`: Visual circular ring gauge for score (0-100) with dynamic gradient color based on risk.
+- `IntelligenceSourceCard.tsx`: Cards for VirusTotal, AbuseIPDB, OTX, Shodan, CISA.
+- `AIThreatSummary.tsx`: Analyst summary box with key findings and actionable recommendations.
+- `MITRETechniquesList.tsx`: Grid of tagged MITRE ATT&CK techniques with links.
+- `RelationshipGraph.tsx`: Interactive SVG node relationship visualization (IOC <-> Malware <-> Actor <-> Domain/IP).
+
+#### `src/components/dashboard/`
+- `StatCard.tsx`: Metric card with sparkline/trend badge.
+- `ThreatActivityChart.tsx`: Recharts responsive gradient area chart for 7-day activity.
+- `RecentAnalyses.tsx`: Table listing recent IOC scans.
+- `TopThreats.tsx`: Severity distribution progress bars.
+- `LatestAlerts.tsx`: Feed of live SOC alerts with severity tags.
+
+---
+
+### Pages Implementation (`src/pages/`)
+
+1. **`Login.tsx` (`/login`)**:
+   - Desktop: Split-screen visual with cybersecurity grid graphics, shield badge, features list on left; clean auth form on right with Email, Password, SSO button, Remember Me.
+   - Mobile: Streamlined single-column login card.
+
+2. **`Dashboard.tsx` (`/dashboard`)**:
+   - Exactly 4 primary KPI cards (Total IOCs Analyzed, High Risk Threats, Malware Families, Threat Actors).
+   - Row 2: Recent Threat Analyses table + Top Threats malware distribution bars.
+   - Row 3: 7-day Threat Activity area chart + Latest System Alerts list.
+
+3. **`IOCAnalysis.tsx` (`/ioc`)**:
+   - Indicator Search engine with automatic type recognition.
+   - Recent IOC search history table and quick lookup buttons.
+
+4. **`IOCReport.tsx` (`/ioc/:id`)**:
+   - Full investigation workspace: Threat score gauge, risk badge, last seen metadata, Intelligence sources grid (VT, AbuseIPDB, OTX, Shodan, CISA), AI Threat Summary box, MITRE technique tags, connected relationship graph, raw JSON inspector.
+
+5. **`ThreatActors.tsx` & `ThreatActorDetail.tsx` (`/threat-actors`, `/threat-actors/:id`)**:
+   - Directory with search, motivation filter, country/region filter, threat level badges.
+   - Profile view: Overview, Aliases, Target Sectors, Techniques, Campaigns, Related IOCs, Timeline tabs.
+
+6. **`Malware.tsx` & `MalwareDetail.tsx` (`/malware`, `/malware/:id`)**:
+   - Malware database filtered by family type (Ransomware, Trojan, Stealer, RAT), severity, first/last seen.
+   - Detailed malware page with hash indicators, YARA rules placeholder, MITRE matrix tags, connected IOCs.
+
+7. **`CVEs.tsx` & `CVEDetail.tsx` (`/cves`, `/cves/:id`)**:
+   - CVE Explorer supporting query by CVE ID (e.g. `CVE-2024-3094`), CVSS score filter, CISA KEV (Known Exploited Vulnerabilities) flag.
+   - Detail view with description, severity score badge, affected vendors/products, references, exploitation in wild status, related malware & threat actors.
+
+8. **`MITRE.tsx` & `MITREDetail.tsx` (`/mitre`, `/mitre/:id`)**:
+   - Comprehensive matrix of 14 Tactics (Reconnaissance, Initial Access, Execution, etc.) with technique cards.
+   - Technique page detailing description, execution commands, mitigations, associated malware & actors.
+
+9. **`Reports.tsx` & `ReportDetail.tsx` (`/reports`, `/reports/:id`)**:
+   - Generated CTI Intelligence Reports library. Filterable by status (Draft, Published, Archived), analyst, risk.
+   - Interactive report reader modal/page with print & mock PDF download action.
+
+10. **`Timeline.tsx` (`/timeline`)**:
+    - Chronological timeline of security events with filter pills (IOC, Malware, Threat Actor, CVE, Severity, Date picker), search, and expandable detailed payload cards.
+
+11. **`Settings.tsx` (`/settings`)**:
+    - Analyst profile settings, Security (Password change, MFA authentication setup wizard modal), Notification preferences matrix, API Integration Keys management (VirusTotal, AbuseIPDB, Shodan API keys preview/update).
+
+---
+
+## Verification Plan
+
+### Automated Build Verification
+- Run `npm run build` to ensure zero TypeScript errors or missing imports.
+
+### Manual Verification
+- Test all 11 routes for smooth navigation.
+- Verify desktop multi-column layouts on 1440px viewport.
+- Verify responsive mobile layout on 375px/390px viewport using browser responsive mode (bottom navbar, mobile stacked cards, scrollable tables).
+- Verify interactive IOC lookup with sample IP (`185.220.101.7`), hash (`b3f5c6d8e9...`), domain (`malicious-domain.com`).
+- Verify relationship node graph rendering.

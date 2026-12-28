@@ -1,0 +1,92 @@
+# Implementation Plan — Phase 10: Threat Actor Intelligence + CTI Correlation
+
+Phase 10 upgrades the Threat Actor module from mostly static profile placeholders into a fully interconnected, database-backed Cyber Threat Intelligence (CTI) relationship layer. 
+
+## User Review Required
+
+> [!IMPORTANT]
+> - **Database Schema Migration**: A standard Prisma migration (`npx prisma migrate dev --name add_threat_actor_relationships`) will be run against PostgreSQL. No existing data will be lost or reset.
+> - **Zero Fabrication Policy**: Unknown or missing relationship attributes (e.g., campaigns, first/last seen) will remain `null` or display `0` / `UNKNOWN`.
+> - **IOC Investigation Pipeline Integrity**: Navigating from a Threat Actor to a related IOC opens the existing stored investigation report without re-triggering live VirusTotal / AbuseIPDB / AlienVault OTX API calls.
+
+## Proposed Changes
+
+### Database & Models Layer
+
+#### [MODIFY] [schema.prisma](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/prisma/schema.prisma)
+- Add core PostgreSQL relational models:
+  - `ThreatActor`: Canonical actor metadata (`name`, `aliases`, `riskLevel`, `motivation`, `targetSectors`, `targetRegions`, `origin`, `firstObserved`, `lastObserved`, `confidence`, `sources`).
+  - `MalwareFamily`: Malware metadata (`name`, `family`, `type`, `severity`, `hashes`, `firstSeen`, `lastSeen`).
+  - `Campaign`: Dynamic threat campaign tracking (`name`, `description`, `threatActorId`, `startDate`, `endDate`, `targetedSectors`, `targetedRegions`, `confidence`).
+  - `ThreatActorIOC`: Relational join table connecting `ThreatActor` ↔ `IOC` with metadata (`confidence`, `source`, `relationshipType`, `firstSeen`, `lastSeen`).
+  - `ThreatActorMalware`: Relational join table connecting `ThreatActor` ↔ `MalwareFamily` with metadata (`confidence`, `source`, `relationshipType`).
+  - `ThreatActorTechnique`: Relational join table connecting `ThreatActor` ↔ `MitreTechnique` with metadata (`externalId`, `confidence`, `source`, `evidence`).
+- Update `IOC` model to establish a back-relation to `ThreatActorIOC`.
+
+---
+
+### Backend Services & Controllers
+
+#### [NEW] [threatActor.service.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/threatActor.service.ts)
+- Implement database queries for retrieving Threat Actors with relational data (`include`, counts, join records).
+- Provide helper methods for search (by canonical name or alias), fetching detail by ID/name, and managing relationships.
+
+#### [NEW] [correlation.service.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/services/correlation.service.ts)
+- Implement lightweight deterministic correlation engine.
+- Correlate analyzed IOCs with known Threat Actors and Malware based on OTX pulse metadata, tags, and MITRE STIX relationship maps without relying on LLM hallucination.
+
+#### [MODIFY] [threatActors.controller.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/controllers/threatActors.controller.ts)
+- Replace fallback/mock objects with real queries to PostgreSQL via `threatActor.service.ts`.
+- Implement sub-resource endpoints:
+  - `GET /api/threat-actors`
+  - `GET /api/threat-actors/:id`
+  - `GET /api/threat-actors/:id/iocs`
+  - `GET /api/threat-actors/:id/malware`
+  - `GET /api/threat-actors/:id/campaigns`
+  - `GET /api/threat-actors/:id/techniques`
+  - `POST /api/threat-actors/:id/ai-summary` (optional AI summary using Gemini with prompt-injection defense).
+
+#### [MODIFY] [threatActors.routes.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/src/routes/threatActors.routes.ts)
+- Mount the new sub-resource and search endpoints.
+
+#### [MODIFY] [seed.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/backend/prisma/seed.ts)
+- Seed baseline Threat Actors (`DRAGONFORCE MALAYSIA`, `APT28`, `Lazarus Group`, `APT29`, `Sandworm Group`, `FIN7`), `MalwareFamily` entries (`Emotet`, `AgentTesla`, `Formbook`, `Remcos`, `LockBit 3.0`), campaigns, and explicit IOC relationships (`185.220.101.7`).
+
+---
+
+### Frontend Layer
+
+#### [MODIFY] [index.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/types/index.ts)
+- Update `ThreatActor` and related interfaces to support rich relational IOC objects (`indicator`, `type`, `riskLevel`, `confidence`, `firstSeen`, `lastSeen`, `source`) and dynamic relationship lists.
+
+#### [MODIFY] [api.ts](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/services/api.ts)
+- Wire `getThreatActors()` and `getThreatActorDetail()` to consume backend API responses, with sub-resource fallback handlers.
+
+#### [MODIFY] [ThreatActorDetail.tsx](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/pages/ThreatActorDetail.tsx)
+- Render dynamic counts for Tracked Campaigns `(N)`, Related IOCs `(N)`, Associated Malware `(N)`, and MITRE Techniques `(N)`.
+- Replace static IOC lists with structured IOC table (`Indicator`, `Type`, `Risk`, `Confidence`, `First Seen`, `Last Seen`, action link).
+- Enable clickable navigation pivoting to Malware profiles, MITRE detail pages, and stored IOC investigation reports.
+
+#### [MODIFY] [ThreatActors.tsx](file:///c:/Users/Ankur/OneDrive/Documents/Project%20CTI/frontend/src/pages/ThreatActors.tsx)
+- Support searching Threat Actors by canonical name and alias against backend API.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+- Run database migration status: `npx prisma migrate status`
+- Run backend unit/integration test suite: `npm test` in `backend`
+
+### Manual Verification
+1. **Threat Actor Profile & Data Loading**:
+   - Navigate to `/threat-actors` and view group directory.
+   - Search for `DRAGONFORCE MALAYSIA`, `APT28`, `Lazarus Group`.
+   - Verify profile attributes load dynamically from PostgreSQL.
+2. **Pivoting & Dynamic Counts**:
+   - Verify dynamic counts for Campaigns, Related IOCs, Malware, and Techniques.
+   - Click on Associated Malware (e.g. `Emotet`) -> Navigates to `/malware/emotet`.
+   - Click on MITRE technique (e.g. `T1059`) -> Navigates to `/mitre/T1059`.
+   - Click on Related IOC (e.g. `185.220.101.7`) -> Navigates to `/ioc/185.220.101.7` using cached/stored analysis without refetching VT/OTX.
+3. **Regression Tests**:
+   - Test IOC Analysis on `185.220.101.7` -> Confirm VirusTotal, AbuseIPDB, AlienVault OTX, NVD, MITRE ATT&CK, and Gemini analysis still work seamlessly.
